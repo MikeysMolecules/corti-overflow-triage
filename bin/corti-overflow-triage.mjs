@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { triagePath, formatHuman, clean, sanitizeJson, listRedFlagRules, VERSION, TOOL } from "../src/triage.mjs";
+import { triagePath, formatHuman, clean, redactText, sanitizeJson, listRedFlagRules, VERSION, TOOL } from "../src/triage.mjs";
 
 function usage() {
   return [
@@ -28,12 +28,17 @@ let target = null;
 let stop = false;
 let afterDash = false;
 
+// Usage errors can echo an argument that holds PHI, including digits glued to letters.
+function redactUsage(message) {
+  return redactText(message).replace(/\d{7,}/g, "[REDACTED_PHONE]");
+}
+
 function failUsage(message) {
   process.exitCode = 1;
   if (json || args.includes("--json")) {
     process.stdout.write(JSON.stringify(sanitizeJson({ tool: TOOL, version: VERSION, error: clean(message), exit_code: 1, decision: "USAGE_ERROR" })) + "\n");
   } else {
-    process.stderr.write(clean(TOOL + ": " + message) + "\n");
+    process.stderr.write(clean(redactUsage(TOOL + ": " + message)) + "\n");
   }
   stop = true;
 }

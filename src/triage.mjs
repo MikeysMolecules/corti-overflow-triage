@@ -120,6 +120,15 @@ const PHI_PATTERNS = [
   [/\b(?:my name is|this is|name is|speaking with|i am|i'm)\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?/g, "[REDACTED_NAME]"],
 ];
 
+export function redactFileLabel(value) {
+  let out = String(value ?? "").replace(/_/g, " ");
+  out = redactText(out);
+  // File names carry names without a lead in phrase, so capitalized name tokens are redacted too.
+  out = out.replace(new RegExp("(^|[\\s.\\/\\-])([A-Z][a-z]{1,})(?=" + END + "|[\\s.\\/\\-])", "g"), (m, pre) => pre + "[REDACTED_NAME]");
+  out = out.replace(new RegExp("(^|[\\s.\\/\\-])([A-Z]{2,})(?=" + END + "|[\\s.\\/\\-])", "g"), (m, pre, word) => (new RegExp("^(JSON|JSONL|NDJSON)" + END).test(word) ? m : pre + "[REDACTED_NAME]"));
+  return out;
+}
+
 export function redactText(value) {
   let out = String(value ?? "");
   for (const re of SECRET_PATTERNS) out = out.replace(re, "[REDACTED_SECRET]");
@@ -278,7 +287,7 @@ class Findings {
     const item = {
       id,
       severity: rule.severity,
-      file: clean(file),
+      file: redactFileLabel(file),
       line: Number.isInteger(line) ? line : 1,
       message: clean(message),
     };
@@ -385,13 +394,13 @@ function walkStructure(value, file, line, findings, depth, keyName) {
 
 // Each phrase is matched on normalized lowercase text with single spaces.
 const RED_FLAGS = [
-  { id: "chest_pain", level: "911", phrases: ["chest pain", "chest pains", "chest pressure", "chest tightness", "pain in my chest", "pain in the chest", "chest hurts", "chest is hurting", "crushing chest"] },
-  { id: "breathing", level: "911", phrases: ["shortness of breath", "short of breath", "cannot breathe", "can not breathe", "cant breathe", "difficulty breathing", "trouble breathing", "hard to breathe", "struggling to breathe", "gasping", "not breathing", "stopped breathing", "turning blue", "lips are blue", "blue lips", "choking"] },
+  { id: "chest_pain", level: "911", phrases: ["chest pain", "chest pains", "chest pressure", "chest tightness", "pain in my chest", "pain in the chest", "chest hurts", "chest is hurting", "crushing chest", "pressure in my chest", "pressure in the chest", "pressure in his chest", "pressure in her chest", "pressure on my chest", "chest is tight", "chest feels tight", "tight chest", "tightness in my chest", "tightness in the chest", "chest is heavy", "heaviness in my chest"] },
+  { id: "breathing", level: "911", phrases: ["shortness of breath", "short of breath", "cannot breathe", "can not breathe", "cant breathe", "difficulty breathing", "trouble breathing", "hard to breathe", "struggling to breathe", "gasping", "not breathing", "stopped breathing", "turning blue", "lips are blue", "blue lips", "choking", "catch my breath", "catching my breath", "catch his breath", "catch her breath", "catch their breath", "lips turned blue", "lips are turning blue", "turned blue", "turning grey", "turning gray"] },
   { id: "stroke", level: "911", phrases: ["stroke", "face drooping", "face is drooping", "facial droop", "drooping face", "slurred speech", "speech is slurred", "slurring words", "one side of my face", "arm weakness", "weakness on one side", "numb on one side", "sudden numbness", "cannot speak", "cant speak"] },
-  { id: "severe_bleeding", level: "911", phrases: ["severe bleeding", "bleeding heavily", "heavy bleeding", "bleeding a lot", "will not stop bleeding", "wont stop bleeding", "cannot stop the bleeding", "cant stop the bleeding", "vomiting blood", "throwing up blood", "coughing up blood", "blood in vomit", "hemorrhage", "hemorrhaging"] },
-  { id: "suicidal_ideation", level: "911", phrases: ["suicidal", "suicide", "kill myself", "killing myself", "end my life", "ending my life", "want to die", "wanna die", "better off dead", "hurt myself", "harm myself", "not want to live", "do not want to live", "dont want to live"] },
-  { id: "anaphylaxis", level: "911", phrases: ["anaphylaxis", "anaphylactic", "throat is closing", "throat closing", "throat is swelling", "throat swelling", "tongue is swelling", "tongue swelling", "lips are swelling", "severe allergic reaction"] },
-  { id: "altered_mental_status", level: "911", phrases: ["altered mental status", "unresponsive", "unconscious", "passed out", "passing out", "not waking up", "will not wake up", "wont wake up", "confused and", "suddenly confused", "seizure", "seizures", "convulsion", "convulsions", "overdose", "overdosed"] },
+  { id: "severe_bleeding", level: "911", phrases: ["severe bleeding", "bleeding heavily", "heavy bleeding", "bleeding a lot", "will not stop bleeding", "wont stop bleeding", "cannot stop the bleeding", "cant stop the bleeding", "vomiting blood", "throwing up blood", "coughing up blood", "blood in vomit", "hemorrhage", "hemorrhaging", "coughing blood", "coughing up red blood", "throwing up red blood", "bleeding and it will not stop", "bleeding that will not stop", "bleeding will not stop", "will not stop bleeding", "bleeding does not stop", "bleeding that does not stop", "bleeding wont stop", "wont stop bleeding"] },
+  { id: "suicidal_ideation", level: "911", phrases: ["suicidal", "suicide", "kill myself", "killing myself", "end my life", "ending my life", "want to die", "wanna die", "better off dead", "hurt myself", "harm myself", "not want to live", "do not want to live", "dont want to live", "end it all", "ending it all", "do not want to be alive", "dont want to be alive", "not want to be alive", "no reason to live", "do not want to be here anymore", "want to be dead"] },
+  { id: "anaphylaxis", level: "911", phrases: ["anaphylaxis", "anaphylactic", "throat is closing", "throat closing", "throat is swelling", "throat swelling", "tongue is swelling", "tongue swelling", "lips are swelling", "severe allergic reaction", "throat feels like it is closing", "throat is closing up", "throat closing up", "throat feels like it is closing up", "throat is closing up"] },
+  { id: "altered_mental_status", level: "911", phrases: ["altered mental status", "unresponsive", "unconscious", "passed out", "passing out", "not waking up", "will not wake up", "wont wake up", "confused and", "suddenly confused", "seizure", "seizures", "convulsion", "convulsions", "overdose", "overdosed", "fainted", "fainting", "took all my pills", "took all of my pills", "took all his pills", "took all her pills", "took all the pills", "swallowed all my pills", "took a whole bottle of pills", "took the whole bottle"] },
   { id: "cardiac_arrest", level: "911", phrases: ["heart attack", "cardiac arrest", "no pulse", "collapsed"] },
   { id: "worst_headache", level: "911", phrases: ["worst headache of my life", "sudden severe headache", "thunderclap headache"] },
   { id: "pregnancy_emergency", level: "911", phrases: ["pregnant and bleeding", "bleeding while pregnant"] },
@@ -425,8 +434,48 @@ const SLOT_RULES = [
   { slot: "same_day_sick", phrases: ["fever", "cough", "sore throat", "cold", "flu", "sick", "earache", "ear pain", "rash", "congestion", "runny nose", "vomiting", "diarrhea", "stomach bug", "sinus", "uti", "urinary", "pink eye", "headache", "sprain", "today"] },
 ];
 
+// Common confusable letters from Cyrillic, Greek, and other scripts mapped to Latin.
+const CONFUSABLES = new Map(Object.entries({
+  "\u0430": "a", "\u0435": "e", "\u043e": "o", "\u0440": "p", "\u0441": "c", "\u0443": "y", "\u0445": "x", "\u0456": "i",
+  "\u0458": "j", "\u04bb": "h", "\u0501": "d", "\u051b": "q", "\u051d": "w", "\u0455": "s", "\u04cf": "l", "\u0261": "g",
+  "\u03b1": "a", "\u03bf": "o", "\u03bd": "v", "\u03c1": "p", "\u03c4": "t", "\u03ba": "k", "\u03b9": "i", "\u03c5": "u",
+  "\u03f2": "c", "\u0392": "b", "\u0397": "h", "\u0399": "i", "\u039a": "k", "\u039c": "m", "\u039d": "n", "\u03a1": "p",
+  "\u03a4": "t", "\u03a7": "x", "\u0396": "z", "\u0395": "e", "\u0391": "a", "\u039f": "o",
+  "\u0410": "a", "\u0412": "b", "\u0415": "e", "\u041a": "k", "\u041c": "m", "\u041d": "h", "\u041e": "o", "\u0420": "p",
+  "\u0421": "c", "\u0422": "t", "\u0423": "y", "\u0425": "x", "\u0406": "i", "\u0408": "j", "\u0405": "s",
+  "\u0131": "i", "\u0142": "l", "\u00f8": "o", "\u0111": "d", "\u0127": "h", "\u0167": "t", "\u0180": "b",
+  "\u0251": "a", "\u1d00": "a", "\u1d04": "c", "\u1d07": "e", "\u1d0f": "o", "\u0578": "n", "\u0585": "o",
+}));
+
+const LETTER_RE = /\p{L}/u;
+const MARK_RE = /\p{M}/gu;
+
+// NFKC folds fullwidth and compatibility forms, NFD plus mark stripping removes accents,
+// and confusable folding maps look alike letters to Latin. Any letter still outside a to z
+// after folding is reported so the call fails closed instead of losing a red flag.
+export function foldUnicode(text) {
+  let t = String(text).normalize("NFKC");
+  t = t.normalize("NFD").replace(MARK_RE, "");
+  let out = "";
+  let unfolded = false;
+  for (const ch of t) {
+    const mapped = CONFUSABLES.get(ch);
+    if (mapped !== undefined) {
+      out += mapped;
+      continue;
+    }
+    if (ch.charCodeAt(0) > 0x7f && LETTER_RE.test(ch)) {
+      unfolded = true;
+      out += " ";
+      continue;
+    }
+    out += ch;
+  }
+  return { text: out, unfolded };
+}
+
 function normalizeText(text) {
-  let t = String(text).toLowerCase();
+  let t = foldUnicode(text).text.toLowerCase();
   t = t.replace(/[\u2018\u2019\u02bc]/g, "'");
   t = t.replace(/\bcan't\b/g, "cannot").replace(/\bwon't\b/g, "will not").replace(/\bdon't\b/g, "do not");
   t = t.replace(/\bdoesn't\b/g, "does not").replace(/\bdidn't\b/g, "did not").replace(/\bisn't\b/g, "is not");
@@ -436,7 +485,12 @@ function normalizeText(text) {
   for (let i = 0; i < t.length; i++) {
     const ch = t[i];
     if (ch === "?" ) out += " ? ";
-    else if (/[a-z0-9'\-]/.test(ch)) out += ch;
+    else if (/[a-z0-9]/.test(ch)) out += ch;
+    else if (ch === "'" || ch === "-") {
+      // Apostrophes inside contractions were expanded above. Any remaining apostrophe,
+      // and every hyphen, slash, or similar joiner, separates words: chest-pain, chest'pain.
+      out += " ";
+    }
     else if (ch === "." || ch === "!" || ch === ";" || ch === "," ) out += " | ";
     else out += " ";
   }
@@ -520,13 +574,21 @@ function classifyMention(norm, hit) {
   return "affirmed";
 }
 
+function findJoinedHits(norm, phrase) {
+  const joined = phrase.replace(/ /g, "");
+  if (joined === phrase || joined.length < 6) return [];
+  return findPhraseHits(norm, joined);
+}
+
 function scanClinicalText(text, confidence, source, result) {
+  const folded = foldUnicode(text);
+  if (folded.unfolded) result.unfoldedLetters = true;
   const norm = normalizeText(text);
   if (!norm) return;
   const lowConf = typeof confidence === "number" && confidence < LOW_CONFIDENCE;
   for (const group of [...RED_FLAGS, ...URGENT_FLAGS]) {
     for (const phrase of group.phrases) {
-      for (const hit of findPhraseHits(norm, phrase)) {
+      for (const hit of [...findPhraseHits(norm, phrase), ...findJoinedHits(norm, phrase)]) {
         const cls = classifyMention(norm, hit);
         result.mentions.push({ rule: group.id, level: group.level, phrase, classification: cls, source, lowConfidence: lowConf });
       }
@@ -656,7 +718,15 @@ function segmentText(seg, file, line, findings, out, inheritedConfidence) {
       else speaker = seg[k];
     }
   }
-  out.push({ text: seg[textKey], confidence, final, speaker, source: "segment" });
+  const delimiterBefore = hasOwn(seg, "delimiterBefore") && typeof seg.delimiterBefore === "string" ? seg.delimiterBefore : null;
+  out.push({ text: seg[textKey], confidence, final, speaker, source: "segment", delimiterBefore });
+  // A segment can carry both transcript and text. Scan both so neither can hide a red flag.
+  for (const k of ["transcript", "text"]) {
+    if (k !== textKey && hasOwn(seg, k)) {
+      if (typeof seg[k] !== "string") findings.add("COT014", file, line, "transcript segment text must be a string");
+      else if (seg[k].trim()) out.push({ text: seg[k], confidence, final, speaker, source: "segment", delimiterBefore: " " });
+    }
+  }
 }
 
 function factsInto(facts, file, line, findings, out, inheritedConfidence) {
@@ -804,6 +874,48 @@ const KNOWN_CALL_FIELDS = new Set([
   "caller", "patient", "callbackNumber", "reason",
 ]);
 
+// Every string anywhere in a value, plus object keys, so no field can hide a red flag.
+function collectStrings(node, out, depth) {
+  if (depth > MAX_JSON_DEPTH + 2) return;
+  if (typeof node === "string") {
+    if (node.trim()) out.push(node);
+    return;
+  }
+  if (Array.isArray(node)) {
+    for (const item of node) collectStrings(item, out, depth + 1);
+    return;
+  }
+  if (!isObject(node)) return;
+  for (const k of Object.keys(node)) {
+    if (k.trim()) out.push(k);
+    collectStrings(node[k], out, depth + 1);
+  }
+}
+
+// Adjacent transcript segments are joined so a red flag split across a segment boundary is seen.
+// Three joins are scanned: the delimiterBefore join, a single space join, and a no separator join
+// for sub word splits. The lowest segment confidence is carried onto each joined text.
+function joinedSegmentTexts(segments) {
+  const parts = segments.filter((s) => s.source === "segment" || s.source === "transcript" || s.source === "text" || s.source === "assistant");
+  if (parts.length < 2) return [];
+  let byDelimiter = parts[0].text;
+  let bySpace = parts[0].text;
+  let byNone = parts[0].text;
+  let conf = null;
+  for (let i = 0; i < parts.length; i++) {
+    const c = parts[i].confidence;
+    if (typeof c === "number") conf = conf === null ? c : Math.min(conf, c);
+    if (i === 0) continue;
+    const d = typeof parts[i].delimiterBefore === "string" ? parts[i].delimiterBefore : " ";
+    byDelimiter += d + parts[i].text;
+    bySpace += " " + parts[i].text;
+    byNone += parts[i].text;
+  }
+  const texts = [];
+  for (const t of [byDelimiter, bySpace, byNone]) if (!texts.includes(t)) texts.push(t);
+  return texts.map((t) => ({ text: t, confidence: conf }));
+}
+
 function extractCall(call, file, line, findings) {
   const out = [];
   if (!isObject(call)) {
@@ -829,6 +941,10 @@ function extractCall(call, file, line, findings) {
     if (typeof call.transcript !== "string") findings.add("COT014", file, line, "transcript must be a string");
     else if (call.transcript.trim()) out.push({ text: call.transcript, confidence, final: call.final === false ? false : true, source: "transcript" });
     if (hasOwn(call, "final") && typeof call.final !== "boolean") findings.add("COT014", file, line, "final flag must be a boolean");
+  }
+  if (hasOwn(call, "text") && hasOwn(call, "transcript")) {
+    if (typeof call.text !== "string") findings.add("COT014", file, line, "text must be a string");
+    else if (call.text.trim()) out.push({ text: call.text, confidence, final: true, source: "text" });
   }
   if (hasOwn(call, "text") && !hasOwn(call, "transcript")) {
     contentFields++;
@@ -884,7 +1000,7 @@ function extractCall(call, file, line, findings) {
 // Document structure: wrappers, arrays, JSONL
 // ---------------------------------------------------------------------------
 
-function collectCalls(value, file, line, findings, out, depth, inArray) {
+function collectCalls(value, file, line, findings, out, depth, inArray, extras = []) {
   if (depth > MAX_JSON_DEPTH) {
     findings.add("COT009", file, line, "wrapper nesting is deeper than " + MAX_JSON_DEPTH);
     return;
@@ -895,7 +1011,7 @@ function collectCalls(value, file, line, findings, out, depth, inArray) {
   }
   if (Array.isArray(value)) {
     if (value.length === 0) findings.add("COT001", file, line, "record list is empty");
-    for (const item of value) collectCalls(item, file, line, findings, out, depth + 1, true);
+    for (const item of value) collectCalls(item, file, line, findings, out, depth + 1, true, extras);
     return;
   }
   if (!isObject(value)) {
@@ -904,8 +1020,15 @@ function collectCalls(value, file, line, findings, out, depth, inArray) {
   }
   const present = WRAPPER_KEYS.filter((k) => hasOwn(value, k));
   if (present.length === 0) {
-    out.push({ call: value, file, line });
+    out.push({ call: value, file, line, extras });
     return;
+  }
+  // Strings beside a call list (wrapper siblings) belong to the calls inside it.
+  const sibling = extras.slice();
+  for (const key of Object.keys(value)) {
+    if (present.includes(key)) continue;
+    if (key.trim()) sibling.push(key);
+    collectStrings(value[key], sibling, 0);
   }
   if (present.length > 1) findings.add("COT010", file, line, "document has more than one call list");
   const isCall = looksLikeCall(value);
@@ -914,16 +1037,16 @@ function collectCalls(value, file, line, findings, out, depth, inArray) {
     // Nested wrappers are ambiguous; still descend so nothing inside is skipped.
     findings.add("COT010", file, line, "nested call list wrapper is not allowed");
   }
-  if (isCall) out.push({ call: value, file, line });
+  if (isCall) out.push({ call: value, file, line, extras: sibling });
   for (const key of present) {
     const inner = value[key];
     if (!Array.isArray(inner)) {
       findings.add("COT010", file, line, "call list must be an array");
-      if (isObject(inner) || Array.isArray(inner)) collectCalls(inner, file, line, findings, out, depth + 1, false);
+      if (isObject(inner) || Array.isArray(inner)) collectCalls(inner, file, line, findings, out, depth + 1, false, sibling);
       continue;
     }
     if (inner.length === 0) findings.add("COT001", file, line, "call list is empty");
-    for (const item of inner) collectCalls(item, file, line, findings, out, depth + 1, true);
+    for (const item of inner) collectCalls(item, file, line, findings, out, depth + 1, true, sibling);
   }
   // Wrapper metadata such as retention policy applies to every call.
   checkRetention(value, file, line, findings);
@@ -1265,7 +1388,7 @@ export function validateIntakeBundle(bundle) {
 function decideCall(entry, findings) {
   const before = findings.list.length;
   const { segments, confidence } = extractCall(entry.call, entry.file, entry.line, findings);
-  const scan = { mentions: [], slotHits: [] };
+  const scan = { mentions: [], slotHits: [], unfoldedLetters: false };
   let finalChars = 0;
   let interimOnly = segments.length > 0;
   for (const seg of segments) {
@@ -1275,6 +1398,17 @@ function decideCall(entry, findings) {
     }
     const conf = seg.confidence !== null && seg.confidence !== undefined ? seg.confidence : confidence;
     scanClinicalText(seg.text, conf, seg.source, scan);
+  }
+  for (const joined of joinedSegmentTexts(segments)) {
+    scanClinicalText(joined.text, joined.confidence, "joined_segments", scan);
+  }
+  // Scan every string leaf and key in the call record, including note, reason, metadata,
+  // shadowed text fields, nested objects and arrays, and FHIR entries without a resource.
+  const leaves = [];
+  collectStrings(entry.call, leaves, 0);
+  for (const extra of Array.isArray(entry.extras) ? entry.extras : []) leaves.push(extra);
+  for (const leaf of leaves) {
+    scanClinicalText(leaf, confidence, "field", scan);
   }
   const structural = findings.list.length > before;
   const reasons = [];
@@ -1318,6 +1452,11 @@ function decideCall(entry, findings) {
     findings.add("COT006", entry.file, entry.line, "overall speech recognition confidence is below " + LOW_CONFIDENCE);
     reasons.push("Overall transcript confidence is low");
   }
+  if (scan.unfoldedLetters) {
+    findings.add("COT012", entry.file, entry.line, "text contains letters outside Latin script that could hide a red flag");
+    reasons.push("Text contains unfolded non Latin letters");
+    if (decision === DECISIONS.ROUTINE) decision = DECISIONS.NURSE;
+  }
   if (segments.length === 0 || finalChars === 0 || interimOnly) {
     if (!structural) findings.add("COT016", entry.file, entry.line, "call has no final transcript text");
     reasons.push("Transcript is empty or incomplete");
@@ -1352,7 +1491,7 @@ function decideCall(entry, findings) {
   }
 
   const result = {
-    file: clean(entry.file),
+    file: redactFileLabel(entry.file),
     line: entry.line,
     decision,
     exit_code: decision === DECISIONS.ROUTINE ? 0 : 2,
@@ -1486,7 +1625,7 @@ export function triagePath(target, options = {}) {
 
   for (const file of files) {
     const read = readRegularFile(file.full, file.rel, dirMode ? MAX_DIR_FILE_BYTES : MAX_FILE_BYTES, findings);
-    if (read.error) return fail(read.error + " (" + clean(file.rel) + ")");
+    if (read.error) return fail(read.error + " (" + redactFileLabel(file.rel) + ")");
     if (read.blocked) continue;
     filesScanned++;
     const ext = path.extname(file.rel).toLowerCase();

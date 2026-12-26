@@ -50,13 +50,13 @@ pre { white-space: pre-wrap; word-break: break-word; background: #0f172a; color:
   };
 
   var RED_FLAGS = [
-    ["chest_pain", "911", ["chest pain", "chest pressure", "chest tightness", "pain in my chest", "chest hurts"]],
-    ["breathing", "911", ["shortness of breath", "short of breath", "cannot breathe", "can't breathe", "difficulty breathing", "trouble breathing", "not breathing"]],
+    ["chest_pain", "911", ["chest pain", "chest pressure", "chest tightness", "pain in my chest", "chest hurts", "pressure in my chest", "chest is tight", "tight chest"]],
+    ["breathing", "911", ["shortness of breath", "short of breath", "cannot breathe", "can't breathe", "difficulty breathing", "trouble breathing", "not breathing", "catch my breath", "catching my breath", "lips turned blue"]],
     ["stroke", "911", ["stroke", "face drooping", "slurred speech", "arm weakness", "sudden numbness"]],
-    ["severe_bleeding", "911", ["severe bleeding", "bleeding heavily", "vomiting blood", "coughing up blood"]],
-    ["suicidal_ideation", "911", ["suicidal", "suicide", "kill myself", "want to die", "end my life"]],
-    ["anaphylaxis", "911", ["anaphylaxis", "throat is closing", "throat closing", "tongue swelling"]],
-    ["altered_mental_status", "911", ["passed out", "passing out", "unresponsive", "unconscious", "seizure", "overdose"]],
+    ["severe_bleeding", "911", ["severe bleeding", "bleeding heavily", "vomiting blood", "coughing up blood", "coughing blood", "bleeding and it will not stop"]],
+    ["suicidal_ideation", "911", ["suicidal", "suicide", "kill myself", "want to die", "end my life", "end it all", "do not want to be alive"]],
+    ["anaphylaxis", "911", ["anaphylaxis", "throat is closing", "throat closing", "tongue swelling", "throat feels like it is closing"]],
+    ["altered_mental_status", "911", ["passed out", "passing out", "unresponsive", "unconscious", "seizure", "overdose", "fainted", "took all my pills"]],
     ["urgent_nurse", "nurse", ["severe pain", "high fever", "panic attack"]]
   ];
   var NEG = ["no", "not", "denies", "denied", "without", "negative for"];
@@ -124,6 +124,38 @@ pre { white-space: pre-wrap; word-break: break-word; background: #0f172a; color:
     return { decision: "ESCALATE_NURSE_NOW", reasons: [reason], slot: null };
   }
 
+  var CONFUSABLES = { "\u0430": "a", "\u0435": "e", "\u043e": "o", "\u0440": "p", "\u0441": "c", "\u0443": "y", "\u0445": "x", "\u0456": "i", "\u0458": "j", "\u0455": "s", "\u03b1": "a", "\u03bf": "o", "\u03c1": "p", "\u03bd": "v", "\u0261": "g" };
+
+  function foldUnicode(text) {
+    var t = String(text).normalize("NFKC").normalize("NFD").replace(/\p{M}/gu, "");
+    var out = "";
+    var unfolded = false;
+    for (var ch of t) {
+      if (Object.prototype.hasOwnProperty.call(CONFUSABLES, ch)) { out += CONFUSABLES[ch]; continue; }
+      if (ch.charCodeAt(0) > 127 && /\p{L}/u.test(ch)) { unfolded = true; out += " "; continue; }
+      out += ch;
+    }
+    return { text: out, unfolded: unfolded };
+  }
+
+  function normalizeDemo(text) {
+    var t = foldUnicode(text).text.toLowerCase().replace(/[\u2018\u2019\u02bc]/g, "'");
+    t = t.replace(/\bcan't\b/g, "cannot").replace(/\bwon't\b/g, "will not").replace(/\bdon't\b/g, "do not");
+    var out = "";
+    for (var i = 0; i < t.length; i++) {
+      var ch = t.charAt(i);
+      if (/[a-z0-9]/.test(ch) || ch === "." || ch === "," || ch === ";" || ch === "?" || ch === "!") out += ch;
+      else out += " ";
+    }
+    return out.replace(/\s+/g, " ");
+  }
+
+  function hasJoined(text, phrase) {
+    var joined = phrase.replace(/ /g, "");
+    if (joined === phrase || joined.length < 6) return -1;
+    return hasPhrase(text, joined);
+  }
+
   function triage(raw) {
     var doc;
     try { doc = JSON.parse(raw); } catch (e) { return failClosed("Input is not valid JSON"); }
@@ -132,13 +164,19 @@ pre { white-space: pre-wrap; word-break: break-word; background: #0f172a; color:
     if (doc.retentionPolicy !== undefined && doc.retentionPolicy !== "none") return failClosed("Retention policy must be none");
     var conf = doc.confidence;
     if (conf !== undefined && (typeof conf !== "number" || conf < 0 || conf > 1)) return failClosed("Confidence must be a number from 0 to 1");
-    var text = doc.transcript.toLowerCase().replace(/[\u2019]/g, "'");
+    var folded = foldUnicode(doc.transcript);
+    var text = normalizeDemo(doc.transcript);
     var reasons = [];
     var decision = "ROUTE_ROUTINE";
+    if (folded.unfolded) {
+      decision = "ESCALATE_NURSE_NOW";
+      reasons.push("Text contains letters outside Latin script that could hide a red flag");
+    }
     for (var g = 0; g < RED_FLAGS.length; g++) {
       var phrases = RED_FLAGS[g][2];
       for (var p = 0; p < phrases.length; p++) {
         var idx = hasPhrase(text, phrases[p]);
+        if (idx === -1) idx = hasJoined(text, phrases[p]);
         if (idx === -1) continue;
         var cls = classify(text, idx);
         var level = RED_FLAGS[g][1];
