@@ -123,10 +123,13 @@ const PHI_PATTERNS = [
 export function redactFileLabel(value) {
   let out = String(value ?? "").replace(/_/g, " ");
   out = redactText(out);
-  // File names carry names without a lead in phrase, so capitalized name tokens are redacted too.
-  out = out.replace(new RegExp("(^|[\\s.\\/\\-])([A-Z][a-z]{1,})(?=" + END + "|[\\s.\\/\\-])", "g"), (m, pre) => pre + "[REDACTED_NAME]");
-  out = out.replace(new RegExp("(^|[\\s.\\/\\-])([A-Z]{2,})(?=" + END + "|[\\s.\\/\\-])", "g"), (m, pre, word) => (new RegExp("^(JSON|JSONL|NDJSON)" + END).test(word) ? m : pre + "[REDACTED_NAME]"));
-  return out;
+  // File labels can hold lowercase, camel case, comma separated, or accented names.
+  // Redact every letter run except a trailing json, jsonl, or ndjson extension.
+  const extMatch = out.match(new RegExp("\\.(?:json|jsonl|ndjson)" + END, "i"));
+  const ext = extMatch ? extMatch[0] : "";
+  let stem = ext ? out.slice(0, out.length - ext.length) : out;
+  stem = stem.replace(/\p{L}[\p{L}\p{M}]*/gu, "[REDACTED_NAME]");
+  return stem + ext;
 }
 
 export function redactText(value) {
@@ -396,8 +399,8 @@ function walkStructure(value, file, line, findings, depth, keyName) {
 const RED_FLAGS = [
   { id: "chest_pain", level: "911", phrases: ["chest pain", "chest pains", "chest pressure", "chest tightness", "pain in my chest", "pain in the chest", "chest hurts", "chest is hurting", "crushing chest", "pressure in my chest", "pressure in the chest", "pressure in his chest", "pressure in her chest", "pressure on my chest", "chest is tight", "chest feels tight", "tight chest", "tightness in my chest", "tightness in the chest", "chest is heavy", "heaviness in my chest"] },
   { id: "breathing", level: "911", phrases: ["shortness of breath", "short of breath", "cannot breathe", "can not breathe", "cant breathe", "difficulty breathing", "trouble breathing", "hard to breathe", "struggling to breathe", "gasping", "not breathing", "stopped breathing", "turning blue", "lips are blue", "blue lips", "choking", "catch my breath", "catching my breath", "catch his breath", "catch her breath", "catch their breath", "lips turned blue", "lips are turning blue", "turned blue", "turning grey", "turning gray"] },
-  { id: "stroke", level: "911", phrases: ["stroke", "face drooping", "face is drooping", "facial droop", "drooping face", "slurred speech", "speech is slurred", "slurring words", "one side of my face", "arm weakness", "weakness on one side", "numb on one side", "sudden numbness", "cannot speak", "cant speak"] },
-  { id: "severe_bleeding", level: "911", phrases: ["severe bleeding", "bleeding heavily", "heavy bleeding", "bleeding a lot", "will not stop bleeding", "wont stop bleeding", "cannot stop the bleeding", "cant stop the bleeding", "vomiting blood", "throwing up blood", "coughing up blood", "blood in vomit", "hemorrhage", "hemorrhaging", "coughing blood", "coughing up red blood", "throwing up red blood", "bleeding and it will not stop", "bleeding that will not stop", "bleeding will not stop", "will not stop bleeding", "bleeding does not stop", "bleeding that does not stop", "bleeding wont stop", "wont stop bleeding"] },
+  { id: "stroke", level: "911", phrases: ["stroke", "face drooping", "face is drooping", "facial droop", "drooping face", "slurred speech", "speech is slurred", "slurring words", "one side of my face", "arm weakness", "weakness on one side", "numb on one side", "sudden numbness", "cannot speak", "cant speak", "numb on the left", "numb on the right", "face is numb", "face numb"] },
+  { id: "severe_bleeding", level: "911", phrases: ["severe bleeding", "bleeding heavily", "heavy bleeding", "bleeding a lot", "will not stop bleeding", "wont stop bleeding", "cannot stop the bleeding", "cant stop the bleeding", "vomiting blood", "throwing up blood", "coughing up blood", "blood in vomit", "hemorrhage", "hemorrhaging", "coughing blood", "coughing up red blood", "throwing up red blood", "bleeding and it will not stop", "bleeding that will not stop", "bleeding will not stop", "will not stop bleeding", "bleeding does not stop", "bleeding that does not stop", "bleeding wont stop", "wont stop bleeding", "blood is pouring", "pouring blood", "blood pouring"] },
   { id: "suicidal_ideation", level: "911", phrases: ["suicidal", "suicide", "kill myself", "killing myself", "end my life", "ending my life", "want to die", "wanna die", "better off dead", "hurt myself", "harm myself", "not want to live", "do not want to live", "dont want to live", "end it all", "ending it all", "do not want to be alive", "dont want to be alive", "not want to be alive", "no reason to live", "do not want to be here anymore", "want to be dead"] },
   { id: "anaphylaxis", level: "911", phrases: ["anaphylaxis", "anaphylactic", "throat is closing", "throat closing", "throat is swelling", "throat swelling", "tongue is swelling", "tongue swelling", "lips are swelling", "severe allergic reaction", "throat feels like it is closing", "throat is closing up", "throat closing up", "throat feels like it is closing up", "throat is closing up"] },
   { id: "altered_mental_status", level: "911", phrases: ["altered mental status", "unresponsive", "unconscious", "passed out", "passing out", "not waking up", "will not wake up", "wont wake up", "confused and", "suddenly confused", "seizure", "seizures", "convulsion", "convulsions", "overdose", "overdosed", "fainted", "fainting", "took all my pills", "took all of my pills", "took all his pills", "took all her pills", "took all the pills", "swallowed all my pills", "took a whole bottle of pills", "took the whole bottle"] },
@@ -541,8 +544,58 @@ function containsCue(clause, cues) {
   return null;
 }
 
+
+const NEGATION_WORDS = new Set([
+  "no", "not", "denies", "denied", "deny", "denying", "without", "negative", "never", "ruled", "free",
+]);
+
+// A negation cue is trustworthy only when its original token was plain ASCII.
+// Accent stripping or homoglyph folding can turn "ño", "nö", "nó", or "ñot" into "no" or "not".
+function hasSuspiciousNegation(original) {
+  const tokens = String(original).match(/[\p{L}\p{M}\p{Cf}\p{N}]+/gu) || [];
+  for (const tok of tokens) {
+    if (!/[^\x00-\x7F]/.test(tok)) continue;
+    const folded = foldUnicode(tok).text.toLowerCase().replace(/[^a-z]+/g, " ").trim();
+    if (!folded) continue;
+    for (const word of folded.split(" ")) {
+      if (NEGATION_WORDS.has(word)) return true;
+    }
+  }
+  return false;
+}
+
+function collapsePossessiveS(norm) {
+  return norm.replace(/\b([a-z]{2,})\s+s\b/g, (_m, word) => word);
+}
+
+function loosenClausePunctuation(norm) {
+  return norm.replace(/(\S+)\s+\|\s+/g, (m, prev) => {
+    if (["no", "not", "never", "denies", "denied", "deny", "denying", "without", "negative", "ruled", "free"].includes(prev)) return prev + " | ";
+    return prev + " ";
+  });
+}
+
+function collapseSpacedLetters(norm) {
+  return norm.replace(/\b(?:[a-z]\s+){2,}[a-z]\b/g, (m) => m.replace(/\s+/g, ""));
+}
+
+function scanVariants(norm) {
+  const out = [norm];
+  const possessive = collapsePossessiveS(norm);
+  if (!out.includes(possessive)) out.push(possessive);
+  const loosened = loosenClausePunctuation(norm);
+  if (!out.includes(loosened)) out.push(loosened);
+  const loosenedPossessive = collapsePossessiveS(loosened);
+  if (!out.includes(loosenedPossessive)) out.push(loosenedPossessive);
+  for (const base of [...out]) {
+    const spaced = collapseSpacedLetters(base);
+    if (!out.includes(spaced)) out.push(spaced);
+  }
+  return out;
+}
+
 // Classify one red flag mention: affirmed, negated, or ambiguous.
-function classifyMention(norm, hit) {
+function classifyMention(norm, hit, original) {
   const before = clauseBefore(norm, hit.start);
   const after = clauseAfter(norm, hit.end);
   const beforeWords = before.split(" ").filter(Boolean);
@@ -565,13 +618,17 @@ function classifyMention(norm, hit) {
     const tail = beforeWords.slice(-3).join(" ");
     if (new RegExp("\\b(?:no|not|denies|denied|deny|denying|without|negative for|ruled out|never had|free of)(?: (?:any|a|the|have|had|having|been|really|of|signs|sign|of any|longer))?" + END).test(tail)) {
       if (new RegExp("\\breally" + END).test(tail)) return "ambiguous";
+      if (hasSuspiciousNegation(original)) return "ambiguous";
       return "negated";
     }
     return "ambiguous";
   }
-  if (negatedAfter) return "negated";
-  if (/^(?:no|not)\b/.test(afterWords)) return "ambiguous";
-  return "affirmed";
+  let cls;
+  if (negatedAfter) cls = "negated";
+  else if (/^(?:no|not)\b/.test(afterWords)) cls = "ambiguous";
+  else cls = "affirmed";
+  if (cls === "negated" && hasSuspiciousNegation(original)) return "ambiguous";
+  return cls;
 }
 
 function findJoinedHits(norm, phrase) {
@@ -586,11 +643,13 @@ function scanClinicalText(text, confidence, source, result) {
   const norm = normalizeText(text);
   if (!norm) return;
   const lowConf = typeof confidence === "number" && confidence < LOW_CONFIDENCE;
-  for (const group of [...RED_FLAGS, ...URGENT_FLAGS]) {
-    for (const phrase of group.phrases) {
-      for (const hit of [...findPhraseHits(norm, phrase), ...findJoinedHits(norm, phrase)]) {
-        const cls = classifyMention(norm, hit);
-        result.mentions.push({ rule: group.id, level: group.level, phrase, classification: cls, source, lowConfidence: lowConf });
+  for (const variant of scanVariants(norm)) {
+    for (const group of [...RED_FLAGS, ...URGENT_FLAGS]) {
+      for (const phrase of group.phrases) {
+        for (const hit of [...findPhraseHits(variant, phrase), ...findJoinedHits(variant, phrase)]) {
+          const cls = classifyMention(variant, hit, text);
+          result.mentions.push({ rule: group.id, level: group.level, phrase, classification: cls, source, lowConfidence: lowConf });
+        }
       }
     }
   }
@@ -875,6 +934,35 @@ const KNOWN_CALL_FIELDS = new Set([
 ]);
 
 // Every string anywhere in a value, plus object keys, so no field can hide a red flag.
+function shortLeafText(item) {
+  if (typeof item === "string") {
+    const t = item.trim();
+    if (!t) return null;
+    if (t.length <= 48 && t.split(/\s+/).length <= 3) return t;
+    return null;
+  }
+  if (!isObject(item)) return null;
+  for (const k of ["word", "text", "transcript", "token"]) {
+    if (typeof item[k] === "string") {
+      const t = item[k].trim();
+      if (t && t.length <= 48 && t.split(/\s+/).length <= 3) return t;
+    }
+  }
+  return null;
+}
+
+function flushShortJoin(pieces, out) {
+  if (pieces.length < 2) {
+    pieces.length = 0;
+    return;
+  }
+  const spaced = pieces.join(" ");
+  const glued = pieces.join("");
+  if (spaced.trim()) out.push(spaced);
+  if (glued !== spaced && glued.trim()) out.push(glued);
+  pieces.length = 0;
+}
+
 function collectStrings(node, out, depth) {
   if (depth > MAX_JSON_DEPTH + 2) return;
   if (typeof node === "string") {
@@ -882,7 +970,14 @@ function collectStrings(node, out, depth) {
     return;
   }
   if (Array.isArray(node)) {
-    for (const item of node) collectStrings(item, out, depth + 1);
+    const pieces = [];
+    for (const item of node) {
+      collectStrings(item, out, depth + 1);
+      const piece = shortLeafText(item);
+      if (piece === null) flushShortJoin(pieces, out);
+      else pieces.push(piece);
+    }
+    flushShortJoin(pieces, out);
     return;
   }
   if (!isObject(node)) return;

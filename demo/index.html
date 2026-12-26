@@ -52,8 +52,8 @@ pre { white-space: pre-wrap; word-break: break-word; background: #0f172a; color:
   var RED_FLAGS = [
     ["chest_pain", "911", ["chest pain", "chest pressure", "chest tightness", "pain in my chest", "chest hurts", "pressure in my chest", "chest is tight", "tight chest"]],
     ["breathing", "911", ["shortness of breath", "short of breath", "cannot breathe", "can't breathe", "difficulty breathing", "trouble breathing", "not breathing", "catch my breath", "catching my breath", "lips turned blue"]],
-    ["stroke", "911", ["stroke", "face drooping", "slurred speech", "arm weakness", "sudden numbness"]],
-    ["severe_bleeding", "911", ["severe bleeding", "bleeding heavily", "vomiting blood", "coughing up blood", "coughing blood", "bleeding and it will not stop"]],
+    ["stroke", "911", ["stroke", "face drooping", "slurred speech", "arm weakness", "sudden numbness", "numb on the left", "numb on the right", "face is numb", "face numb"]],
+    ["severe_bleeding", "911", ["severe bleeding", "bleeding heavily", "vomiting blood", "coughing up blood", "coughing blood", "bleeding and it will not stop", "blood is pouring", "pouring blood", "blood pouring"]],
     ["suicidal_ideation", "911", ["suicidal", "suicide", "kill myself", "want to die", "end my life", "end it all", "do not want to be alive"]],
     ["anaphylaxis", "911", ["anaphylaxis", "throat is closing", "throat closing", "tongue swelling", "throat feels like it is closing"]],
     ["altered_mental_status", "911", ["passed out", "passing out", "unresponsive", "unconscious", "seizure", "overdose", "fainted", "took all my pills"]],
@@ -92,7 +92,49 @@ pre { white-space: pre-wrap; word-break: break-word; background: #0f172a; color:
     return -1;
   }
 
-  function classify(text, idx) {
+  var NEGATION_WORDS = { no: 1, not: 1, denies: 1, denied: 1, deny: 1, denying: 1, without: 1, negative: 1, never: 1, ruled: 1, free: 1 };
+
+  function hasSuspiciousNegation(original) {
+    var tokens = String(original).match(/[\p{L}\p{M}\p{Cf}\p{N}]+/gu) || [];
+    for (var i = 0; i < tokens.length; i++) {
+      var tok = tokens[i];
+      if (!/[^\x00-\x7F]/.test(tok)) continue;
+      var folded = foldUnicode(tok).text.toLowerCase().replace(/[^a-z]+/g, " ").trim();
+      if (!folded) continue;
+      var words = folded.split(" ");
+      for (var w = 0; w < words.length; w++) if (NEGATION_WORDS[words[w]]) return true;
+    }
+    return false;
+  }
+
+  function collapsePossessiveS(norm) {
+    return norm.replace(/\b([a-z]{2,})\s+s\b/g, function (_m, word) { return word; });
+  }
+
+  function loosenClausePunctuation(norm) {
+    return norm.replace(/([A-Za-z0-9]+)([.,;])(?=[A-Za-z0-9])/g, function (m, prev) {
+      if (["no", "not", "never", "denies", "denied", "deny", "denying", "without", "negative", "ruled", "free"].indexOf(prev.toLowerCase()) !== -1) return m;
+      return prev + " ";
+    }).replace(/\s+/g, " ");
+  }
+
+  function collapseSpacedLetters(norm) {
+    return norm.replace(/\b(?:[a-z]\s+){2,}[a-z]\b/g, function (m) { return m.replace(/\s+/g, ""); });
+  }
+
+  function scanVariants(norm) {
+    var out = [norm];
+    function add(v) { if (out.indexOf(v) === -1) out.push(v); }
+    add(collapsePossessiveS(norm));
+    var loosened = loosenClausePunctuation(norm);
+    add(loosened);
+    add(collapsePossessiveS(loosened));
+    var bases = out.slice();
+    for (var i = 0; i < bases.length; i++) add(collapseSpacedLetters(bases[i]));
+    return out;
+  }
+
+  function classify(text, idx, original) {
     var before = text.slice(Math.max(0, idx - 40), idx);
     var cut = Math.max(before.lastIndexOf("."), before.lastIndexOf(","), before.lastIndexOf(";"));
     if (cut >= 0) before = before.slice(cut + 1);
@@ -106,7 +148,7 @@ pre { white-space: pre-wrap; word-break: break-word; background: #0f172a; color:
       var pos = padded.lastIndexOf(cue);
       if (pos !== -1) {
         var between = padded.slice(pos + cue.length).trim().split(" ").filter(Boolean);
-        if (between.length <= 2) return "negated";
+        if (between.length <= 2) return hasSuspiciousNegation(original) ? "ambiguous" : "negated";
         return "ambiguous";
       }
     }
@@ -172,13 +214,16 @@ pre { white-space: pre-wrap; word-break: break-word; background: #0f172a; color:
       decision = "ESCALATE_NURSE_NOW";
       reasons.push("Text contains letters outside Latin script that could hide a red flag");
     }
+    var variants = scanVariants(text);
+    for (var v = 0; v < variants.length; v++) {
+    var scanText = variants[v];
     for (var g = 0; g < RED_FLAGS.length; g++) {
       var phrases = RED_FLAGS[g][2];
       for (var p = 0; p < phrases.length; p++) {
-        var idx = hasPhrase(text, phrases[p]);
-        if (idx === -1) idx = hasJoined(text, phrases[p]);
+        var idx = hasPhrase(scanText, phrases[p]);
+        if (idx === -1) idx = hasJoined(scanText, phrases[p]);
         if (idx === -1) continue;
-        var cls = classify(text, idx);
+        var cls = classify(scanText, idx, doc.transcript);
         var level = RED_FLAGS[g][1];
         if (cls === "negated" && !(typeof conf === "number" && conf < 0.8)) continue;
         if (cls === "ambiguous") reasons.push("Ambiguous wording around red flag: " + RED_FLAGS[g][0].replace(/_/g, " "));
@@ -187,6 +232,7 @@ pre { white-space: pre-wrap; word-break: break-word; background: #0f172a; color:
         if (level === "911") decision = "ESCALATE_911";
         else if (decision === "ROUTE_ROUTINE") decision = "ESCALATE_NURSE_NOW";
       }
+    }
     }
     if (decision === "ROUTE_ROUTINE" && typeof conf === "number" && conf < 0.8) {
       decision = "ESCALATE_NURSE_NOW";
