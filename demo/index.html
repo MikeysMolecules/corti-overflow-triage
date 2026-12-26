@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'none'; connect-src 'none'; font-src 'none'">
+<title>Corti Overflow Phone Triage demo</title>
+<style>
+body { font-family: system-ui, sans-serif; margin: 0; background: #f4f7fb; color: #14213d; }
+main { max-width: 960px; margin: 0 auto; padding: 24px; }
+h1 { margin: 0 0 8px; font-size: 28px; }
+p.lead { margin-top: 0; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
+button { border: 1px solid #1d4e89; background: #1d4e89; color: white; border-radius: 8px; padding: 10px 14px; cursor: pointer; font-size: 15px; }
+button.secondary { background: white; color: #1d4e89; }
+textarea { width: 100%; min-height: 120px; box-sizing: border-box; font: 14px ui-monospace, monospace; padding: 10px; border-radius: 8px; border: 1px solid #b8c4d6; }
+.card { background: white; border-radius: 12px; padding: 16px; margin-top: 16px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+.decision { font-size: 22px; font-weight: 700; }
+.emergency { color: #9b1c1c; }
+.nurse { color: #9a5b00; }
+.routine { color: #0f6b3a; }
+ul { padding-left: 20px; }
+pre { white-space: pre-wrap; word-break: break-word; background: #0f172a; color: #e2e8f0; padding: 12px; border-radius: 8px; font-size: 13px; }
+.note { font-size: 14px; color: #3d4c66; }
+</style>
+</head>
+<body>
+<main>
+<h1>Clinical Overflow Phone Triage</h1>
+<p class="lead">Offline demo with synthetic, de-identified call transcripts. Emergency red flags, unclear negation, and bad input fail closed to a human. Only a clean routine call gets a pre visit FHIR R4 intake packet, and staff must confirm it before booking.</p>
+<p class="note">Retention default: X-Corti-Retention-Policy: none. Nothing leaves this page.</p>
+<div class="row">
+<button type="button" id="btn-emergency">Emergency red flag</button>
+<button type="button" id="btn-ambiguous">Negation ambiguity</button>
+<button type="button" id="btn-routine">Routine follow up</button>
+<button type="button" id="btn-run" class="secondary">Run the text below</button>
+</div>
+<label for="input">Synthetic call JSON</label>
+<textarea id="input" spellcheck="false"></textarea>
+<section class="card" id="result" aria-live="polite"></section>
+</main>
+<script>
+(function () {
+  "use strict";
+
+  var SAMPLES = {
+    emergency: { transcript: "Hi, I am calling because I have chest pain and it is getting worse.", confidence: 0.96 },
+    ambiguous: { transcript: "I am not sure if I passed out this morning. I wanted a follow up visit.", confidence: 0.93 },
+    routine: { transcript: "Hello, I need to schedule a follow up after my last visit. No chest pain and no shortness of breath.", confidence: 0.97 }
+  };
+
+  var RED_FLAGS = [
+    ["chest_pain", "911", ["chest pain", "chest pressure", "chest tightness", "pain in my chest", "chest hurts"]],
+    ["breathing", "911", ["shortness of breath", "short of breath", "cannot breathe", "can't breathe", "difficulty breathing", "trouble breathing", "not breathing"]],
+    ["stroke", "911", ["stroke", "face drooping", "slurred speech", "arm weakness", "sudden numbness"]],
+    ["severe_bleeding", "911", ["severe bleeding", "bleeding heavily", "vomiting blood", "coughing up blood"]],
+    ["suicidal_ideation", "911", ["suicidal", "suicide", "kill myself", "want to die", "end my life"]],
+    ["anaphylaxis", "911", ["anaphylaxis", "throat is closing", "throat closing", "tongue swelling"]],
+    ["altered_mental_status", "911", ["passed out", "passing out", "unresponsive", "unconscious", "seizure", "overdose"]],
+    ["urgent_nurse", "nurse", ["severe pain", "high fever", "panic attack"]]
+  ];
+  var NEG = ["no", "not", "denies", "denied", "without", "negative for"];
+  var HEDGE = ["maybe", "perhaps", "possibly", "might", "not sure", "unsure", "uncertain", "i think", "i guess", "kind of", "sort of", "not really", "if", "whether"];
+  var SLOTS = [
+    ["medication_refill", ["refill", "prescription", "pharmacy"]],
+    ["lab_review", ["lab results", "blood work", "test results"]],
+    ["preventive_wellness", ["physical", "wellness", "annual", "checkup", "vaccine"]],
+    ["follow_up", ["follow up", "follow-up", "recheck"]],
+    ["same_day_sick", ["fever", "cough", "sore throat", "cold", "flu", "sick", "rash", "ear pain"]]
+  ];
+
+  function el(tag, text, cls) {
+    var node = document.createElement(tag);
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    if (cls) node.className = cls;
+    return node;
+  }
+
+  function clear(node) {
+    while (node.firstChild) node.removeChild(node.firstChild);
+  }
+
+  function hasPhrase(text, phrase) {
+    var i = text.indexOf(phrase);
+    while (i !== -1) {
+      var before = i === 0 ? " " : text.charAt(i - 1);
+      var afterIdx = i + phrase.length;
+      var after = afterIdx >= text.length ? " " : text.charAt(afterIdx);
+      if (!/[a-z0-9]/.test(before) && !/[a-z0-9]/.test(after)) return i;
+      i = text.indexOf(phrase, i + 1);
+    }
+    return -1;
+  }
+
+  function classify(text, idx) {
+    var before = text.slice(Math.max(0, idx - 40), idx);
+    var cut = Math.max(before.lastIndexOf("."), before.lastIndexOf(","), before.lastIndexOf(";"));
+    if (cut >= 0) before = before.slice(cut + 1);
+    var after = text.slice(idx, idx + 40);
+    var words = (" " + before + " ").replace(/[^a-z' ]/g, " ");
+    var padded = words.replace(/\s+/g, " ");
+    for (var h = 0; h < HEDGE.length; h++) if (padded.indexOf(" " + HEDGE[h] + " ") !== -1) return "ambiguous";
+    if (after.indexOf("?") !== -1 && after.indexOf("?") < 20) return "ambiguous";
+    for (var n = 0; n < NEG.length; n++) {
+      var cue = " " + NEG[n] + " ";
+      var pos = padded.lastIndexOf(cue);
+      if (pos !== -1) {
+        var between = padded.slice(pos + cue.length).trim().split(" ").filter(Boolean);
+        if (between.length <= 2) return "negated";
+        return "ambiguous";
+      }
+    }
+    return "affirmed";
+  }
+
+  function redact(text) {
+    return String(text)
+      .replace(/\b\d{3}-\d{2}-\d{4}\b/g, "[REDACTED_SSN]")
+      .replace(/\b(?:\+?1[\s.\-]?)?\(?\d{3}\)?[\s.\-]\d{3}[\s.\-]\d{4}\b/g, "[REDACTED_PHONE]")
+      .replace(/[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}/g, "[REDACTED_EMAIL]");
+  }
+
+  function failClosed(reason) {
+    return { decision: "ESCALATE_NURSE_NOW", reasons: [reason], slot: null };
+  }
+
+  function triage(raw) {
+    var doc;
+    try { doc = JSON.parse(raw); } catch (e) { return failClosed("Input is not valid JSON"); }
+    if (doc === null || typeof doc !== "object" || Array.isArray(doc)) return failClosed("Input is not a call object");
+    if (typeof doc.transcript !== "string" || !doc.transcript.trim()) return failClosed("Call has no transcript text");
+    if (doc.retentionPolicy !== undefined && doc.retentionPolicy !== "none") return failClosed("Retention policy must be none");
+    var conf = doc.confidence;
+    if (conf !== undefined && (typeof conf !== "number" || conf < 0 || conf > 1)) return failClosed("Confidence must be a number from 0 to 1");
+    var text = doc.transcript.toLowerCase().replace(/[\u2019]/g, "'");
+    var reasons = [];
+    var decision = "ROUTE_ROUTINE";
+    for (var g = 0; g < RED_FLAGS.length; g++) {
+      var phrases = RED_FLAGS[g][2];
+      for (var p = 0; p < phrases.length; p++) {
+        var idx = hasPhrase(text, phrases[p]);
+        if (idx === -1) continue;
+        var cls = classify(text, idx);
+        var level = RED_FLAGS[g][1];
+        if (cls === "negated" && !(typeof conf === "number" && conf < 0.8)) continue;
+        if (cls === "ambiguous") reasons.push("Ambiguous wording around red flag: " + RED_FLAGS[g][0].replace(/_/g, " "));
+        else if (typeof conf === "number" && conf < 0.8) reasons.push("Low confidence transcript mentions red flag: " + RED_FLAGS[g][0].replace(/_/g, " "));
+        else reasons.push((level === "911" ? "Emergency red flag: " : "Urgent symptom: ") + RED_FLAGS[g][0].replace(/_/g, " "));
+        if (level === "911") decision = "ESCALATE_911";
+        else if (decision === "ROUTE_ROUTINE") decision = "ESCALATE_NURSE_NOW";
+      }
+    }
+    if (decision === "ROUTE_ROUTINE" && typeof conf === "number" && conf < 0.8) {
+      decision = "ESCALATE_NURSE_NOW";
+      reasons.push("Overall transcript confidence is low");
+    }
+    var slot = null;
+    if (decision === "ROUTE_ROUTINE") {
+      for (var s = 0; s < SLOTS.length && !slot; s++) {
+        for (var q = 0; q < SLOTS[s][1].length; q++) {
+          if (hasPhrase(text, SLOTS[s][1][q]) !== -1) { slot = SLOTS[s][0]; break; }
+        }
+      }
+      if (!slot) { decision = "ESCALATE_NURSE_NOW"; reasons.push("Reason for call does not match a routine slot type"); }
+    }
+    return { decision: decision, reasons: reasons, slot: slot, transcript: redact(doc.transcript) };
+  }
+
+  function bundle(slot) {
+    var ext = [{ url: "https://intergalacticunlimited.com/fhir/StructureDefinition/requires-staff-confirmation", valueBoolean: true }];
+    return {
+      resourceType: "Bundle",
+      type: "collection",
+      entry: [
+        { fullUrl: "urn:uuid:pat-demo", resource: { resourceType: "Patient", id: "pat-demo" } },
+        { fullUrl: "urn:uuid:enc-demo", resource: { resourceType: "Encounter", id: "enc-demo", status: "planned", class: { system: "http://terminology.hl7.org/CodeSystem/v3-ActCode", code: "VR" }, subject: { reference: "urn:uuid:pat-demo" }, extension: ext } },
+        { fullUrl: "urn:uuid:cond-demo", resource: { resourceType: "Condition", id: "cond-demo", verificationStatus: { coding: [{ system: "http://terminology.hl7.org/CodeSystem/condition-ver-status", code: "unconfirmed" }] }, subject: { reference: "urn:uuid:pat-demo" }, encounter: { reference: "urn:uuid:enc-demo" }, extension: ext } },
+        { fullUrl: "urn:uuid:obs-demo", resource: { resourceType: "Observation", id: "obs-demo", status: "preliminary", valueString: slot, subject: { reference: "urn:uuid:pat-demo" }, encounter: { reference: "urn:uuid:enc-demo" }, extension: ext } }
+      ]
+    };
+  }
+
+  function render(result) {
+    var box = document.getElementById("result");
+    clear(box);
+    var cls = result.decision === "ESCALATE_911" ? "emergency" : result.decision === "ESCALATE_NURSE_NOW" ? "nurse" : "routine";
+    box.appendChild(el("div", result.decision, "decision " + cls));
+    if (result.transcript) box.appendChild(el("p", "Transcript reviewed (redacted): " + result.transcript, "note"));
+    if (result.decision === "ROUTE_ROUTINE") {
+      box.appendChild(el("p", "Recommended slot type: " + result.slot + ". requiresStaffConfirmation: true. Staff must confirm before booking."));
+      box.appendChild(el("h2", "Pre visit FHIR R4 intake packet"));
+      box.appendChild(el("pre", JSON.stringify(bundle(result.slot), null, 2)));
+    } else {
+      box.appendChild(el("p", result.decision === "ESCALATE_911"
+        ? "Transfer to a human now and direct the caller to emergency services or 911 per clinic protocol. Do not book."
+        : "Transfer to a nurse now for live triage. Do not book automatically."));
+      var list = el("ul");
+      for (var i = 0; i < result.reasons.length; i++) list.appendChild(el("li", result.reasons[i]));
+      box.appendChild(el("h2", "Live clinical escalation brief"));
+      box.appendChild(list);
+      box.appendChild(el("p", "Automatic booking allowed: false", "note"));
+    }
+  }
+
+  function load(name) {
+    document.getElementById("input").value = JSON.stringify(SAMPLES[name], null, 2);
+    render(triage(document.getElementById("input").value));
+  }
+
+  document.getElementById("btn-emergency").addEventListener("click", function () { load("emergency"); });
+  document.getElementById("btn-ambiguous").addEventListener("click", function () { load("ambiguous"); });
+  document.getElementById("btn-routine").addEventListener("click", function () { load("routine"); });
+  document.getElementById("btn-run").addEventListener("click", function () { render(triage(document.getElementById("input").value)); });
+  load("emergency");
+})();
+</script>
+</body>
+</html>

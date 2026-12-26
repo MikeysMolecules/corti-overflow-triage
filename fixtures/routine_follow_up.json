@@ -1,0 +1,7 @@
+{
+  "callId": "call-demo-001",
+  "startedAt": "2026-12-26T09:15:00-05:00",
+  "retentionPolicy": "none",
+  "confidence": 0.97,
+  "transcript": "Hello, I need to schedule a follow up after my last visit. No chest pain and no shortness of breath."
+}

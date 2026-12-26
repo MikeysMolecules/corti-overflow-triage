@@ -1,0 +1,33 @@
+{
+  "type": "transcript",
+  "data": [
+    {
+      "id": "seg-1",
+      "transcript": "Hi, I am calling because I have chest pain",
+      "delimiterBefore": "",
+      "time": {
+        "start": 0.4,
+        "end": 3.2
+      },
+      "final": true,
+      "speakerId": -1,
+      "participant": {
+        "channel": 0
+      }
+    },
+    {
+      "id": "seg-2",
+      "transcript": "and it is getting worse.",
+      "delimiterBefore": " ",
+      "time": {
+        "start": 3.3,
+        "end": 5.1
+      },
+      "final": true,
+      "speakerId": -1,
+      "participant": {
+        "channel": 0
+      }
+    }
+  ]
+}

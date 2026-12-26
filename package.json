@@ -1,0 +1,28 @@
+{
+  "name": "corti-overflow-triage",
+  "version": "0.1.0",
+  "description": "Offline fail closed triage for inbound clinic overflow call transcripts and Corti streaming turn logs.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "corti-overflow-triage": "./bin/corti-overflow-triage.mjs",
+    "corti-overflow-triage-mcp": "./bin/corti-overflow-triage-mcp.mjs"
+  },
+  "exports": {
+    ".": "./src/index.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "fixtures",
+    "demo",
+    "README.md",
+    "LICENSE"
+  ]
+}
